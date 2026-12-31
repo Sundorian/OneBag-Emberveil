@@ -512,6 +512,14 @@ function module:BindItemButton(btn, bag, slot)
 	local function doPickup()
 		local b, s = this.obBag, this.obSlot
 		if b == nil or s == nil then return end
+		-- A player bag on the cursor is equipment. Prefer backpack / other bags, never the bag itself.
+		if OneCore._holdingPlayerBag and CursorHasItem and CursorHasItem() then
+			OneCore._dropBag, OneCore._dropSlot = b, s
+			if OneBag_PlaceHeldBagInInventory then
+				OneBag_PlaceHeldBagInInventory()
+			end
+			return
+		end
 		-- A bank bag on the cursor is equipment, not a container item.
 		-- Item squares must not "eat" it (drop sound, bag stays/unequips nowhere).
 		if OneCore._holdingBankBag and CursorHasItem and CursorHasItem() then
@@ -623,17 +631,32 @@ function module:BindItemButton(btn, bag, slot)
 	btn:SetScript("OnMouseDown", function()
 		if not CursorHasItem() then
 			OneCore._heldBag, OneCore._heldSlot = this.obBag, this.obSlot
+			OneCore._heldLink = GetContainerItemLink and GetContainerItemLink(this.obBag, this.obSlot)
 		end
 	end)
 	btn:SetScript("OnClick", function()
 		local b, s = this.obBag, this.obSlot
 		local shift = IsShiftKeyDown and IsShiftKeyDown()
 		local ctrl = IsControlKeyDown and IsControlKeyDown()
+		local chatOpen = ChatFrameEditBox and ChatFrameEditBox:IsVisible()
+		if shift and not CursorHasItem() and not chatOpen then
+			local texture, count = GetContainerItemInfo(b, s)
+			if texture and count and count > 1 and OpenStackSplitFrame and SplitContainerItem then
+				-- OK calls owner.SplitStack(owner, amount). Use the button arg, not this.
+				this.SplitStack = function(button, split)
+					local bag = (button and button.obBag) or b
+					local slot = (button and button.obSlot) or s
+					SplitContainerItem(bag, slot, split)
+				end
+				OpenStackSplitFrame(count, this, "BOTTOMRIGHT", "TOPRIGHT")
+				return
+			end
+		end
 		if (shift or ctrl) and not CursorHasItem() then
 			local link = GetContainerItemLink and GetContainerItemLink(b, s)
 			if link and link ~= "" then
-				-- Shift: chat link (vanilla). Ctrl: preview; also link if chat box is open.
-				if shift or (ChatFrameEditBox and ChatFrameEditBox:IsVisible()) then
+				-- Shift with chat open: link. Ctrl: preview.
+				if (shift and chatOpen) or (ChatFrameEditBox and ChatFrameEditBox:IsVisible()) then
 					if ChatEdit_InsertLink then
 						ChatEdit_InsertLink(link)
 					elseif ChatFrameEditBox and ChatFrameEditBox.Insert then
@@ -654,8 +677,18 @@ function module:BindItemButton(btn, bag, slot)
 			doPickup()
 		end
 	end)
-	btn:SetScript("OnDragStart", function() doPickup() end)
+	btn:SetScript("OnDragStart", function()
+		OneCore._draggingItem = 1
+		doPickup()
+	end)
 	btn:SetScript("OnReceiveDrag", function() doPickup() end)
+	btn:SetScript("OnDragStop", function()
+		if OneBag_DropIfOverBagBar then OneBag_DropIfOverBagBar() end
+		OneCore._draggingItem = nil
+	end)
+	btn:SetScript("OnMouseUp", function()
+		if OneBag_DropIfOverBagBar then OneBag_DropIfOverBagBar() end
+	end)
 end
 
 function module:BuildFrame()
@@ -1138,10 +1171,11 @@ function module:DoSlotCounts()
 		if self.frame.bags[bag] then
 			local tmp, qty = 0, 0
 			for slot = 1, GetContainerNumSlots(bag) do
-				local texture, itemCount = GetContainerItemInfo(bag, slot);
-				if( texture) then 
-					tmp = tmp + 1 
-					qty = qty + itemCount
+				local link = GetContainerItemLink and GetContainerItemLink(bag, slot)
+				if type(link) == "string" and link ~= "" then
+					tmp = tmp + 1
+					local _, itemCount = GetContainerItemInfo(bag, slot)
+					if type(itemCount) == "number" then qty = qty + itemCount end
 				end
 			end
 			
@@ -1626,6 +1660,17 @@ function module:ShowOptionsFrame()
 					DEFAULT_CHAT_FRAME:AddMessage("|cffff6666OneBag: bag bar missing — reload UI.|r")
 				end
 			end)
+
+		if mod.isBank then
+			addCheck("Auto-open bank", "When you click a banker, skip the gossip and open the bank immediately. Uncheck to see the normal dialog.",
+				function()
+					if mod.db.profile.autoOpenBank == nil then return true end
+					return mod.db.profile.autoOpenBank and true or false
+				end,
+				function(v)
+					mod.db.profile.autoOpenBank = v and true or false
+				end)
+		end
 
 		addCheck("Lock frame", "Prevents dragging. Hold Alt and drag to move even while locked.",
 			function() return self.db.profile.locked end,

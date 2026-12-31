@@ -466,7 +466,13 @@ function OneBank:OnEnable()
 	self.frame:SetClampedToScreen(true)
 
 	-- Click banker once: skip "check my bags" gossip and open the bank
+	-- Respect the options toggle (default on)
 	self:RegisterEvent("GOSSIP_SHOW", function()
+		local auto = true
+		if self.db and self.db.profile and self.db.profile.autoOpenBank == false then
+			auto = false
+		end
+		if not auto then return end
 		if not GetGossipOptions or not SelectGossipOption then return end
 		local opts = { GetGossipOptions() }
 		local n = table.getn(opts)

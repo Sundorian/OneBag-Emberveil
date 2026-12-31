@@ -79,6 +79,583 @@ local function OneBag_KeyringId()
 	return KEYRING_CONTAINER or -2
 end
 
+local function OneBag_BagInv(bag)
+	if not bag or bag == 0 then return nil end
+	if ContainerIDToInventoryID then
+		local inv = ContainerIDToInventoryID(bag)
+		if inv then return inv end
+	end
+	return 19 + bag
+end
+
+local function OneBag_IsBagTypeName(s)
+	if type(s) ~= "string" then return false end
+	s = string.lower(s)
+	if string.find(s, "container") or string.find(s, "bag") then return true end
+	if string.find(s, "quiver") or string.find(s, "pouch") or string.find(s, "ammo") then return true end
+	if string.find(s, "invtype_bag") then return true end
+	return false
+end
+
+local function OneBag_CursorIsBag()
+	if OneCore and OneCore._holdingPlayerBag then return true end
+	local link = OneCore and OneCore._heldLink
+	if (not link or link == "") and OneCore and OneCore._heldBag and OneCore._heldSlot and GetContainerItemLink then
+		link = GetContainerItemLink(OneCore._heldBag, OneCore._heldSlot)
+	end
+	if not link or link == "" then return false end
+	local function scan(a, b, c, d, e, f, g, h, i, j)
+		local t = {a, b, c, d, e, f, g, h, i, j}
+		local n = 1
+		while n <= 10 do
+			if OneBag_IsBagTypeName(t[n]) then return true end
+			n = n + 1
+		end
+		return false
+	end
+	if scan(GetItemInfo(link)) then return true end
+	local _, _, id = string.find(tostring(link), "item:(%d+)")
+	if id and scan(GetItemInfo(tonumber(id))) then return true end
+	return false
+end
+
+local function OneBag_BagFilled(bag)
+	if not bag or bag == 0 then return true end
+	local n = GetContainerNumSlots and GetContainerNumSlots(bag) or 0
+	if n and n > 0 then return true end
+	local inv = OneBag_BagInv(bag)
+	if inv and GetInventoryItemLink then
+		local link = GetInventoryItemLink("player", inv)
+		if link and link ~= "" then return true end
+	end
+	return false
+end
+
+local function OneBag_ClearHeld()
+	if OneCore then
+		OneCore._holdingPlayerBag = nil
+		OneCore._holdingPlayerBagBag = nil
+		OneCore._heldLink = nil
+		OneCore._heldBag = nil
+		OneCore._heldSlot = nil
+		OneCore._draggingItem = nil
+		OneCore._holdingPlayerBagItems = nil
+	end
+end
+
+local function OneBag_UseHeldBag()
+	if not OneCore then return end
+	local srcBag, srcSlot = OneCore._heldBag, OneCore._heldSlot
+	if srcBag == nil or srcSlot == nil then return end
+	if CursorHasItem() and PickupContainerItem then
+		PickupContainerItem(srcBag, srcSlot)
+	end
+	if UseContainerItem then
+		UseContainerItem(srcBag, srcSlot)
+	end
+end
+
+local function OneBag_SwapBagTo(target)
+	if not target or target == 0 then return end
+	if OneBag_BagFilled(target) then return end
+	local i = 1
+	while i <= 4 do
+		if i ~= target and OneBag_BagFilled(i) then
+			local a = OneBag_BagInv(i)
+			local b = OneBag_BagInv(target)
+			if a and b and PickupInventoryItem then
+				PickupInventoryItem(a)
+				PickupInventoryItem(b)
+				if CursorHasItem() then PickupInventoryItem(a) end
+			end
+			return
+		end
+		i = i + 1
+	end
+end
+
+local function OneBag_DropOnBagButton(btn)
+	local bag = btn and btn:GetID()
+	if bag == nil then return end
+	local hasCursor = CursorHasItem and CursorHasItem()
+	local hasHeld = OneCore and OneCore._heldBag ~= nil and OneCore._heldSlot ~= nil
+	if not hasCursor and not hasHeld and not (OneCore and OneCore._holdingPlayerBag) then
+		return
+	end
+	if OneBag and OneBag._dropAt and GetTime and (GetTime() - OneBag._dropAt) < 0.35 then
+		return
+	end
+	if bag == 0 then
+		if hasCursor and PutItemInBackpack then PutItemInBackpack() end
+		if not CursorHasItem() then
+			OneBag_ClearHeld()
+			if OneBag then OneBag._dropAt = GetTime and GetTime() or 0 end
+		end
+		return
+	end
+	local inv = OneBag_BagInv(bag)
+	local already = OneBag_BagFilled(bag)
+	if hasCursor then
+		if (not already) or OneBag_CursorIsBag() or (OneCore and OneCore._holdingPlayerBag) then
+			if inv and PickupInventoryItem then PickupInventoryItem(inv) end
+		end
+		if CursorHasItem() and inv and PutItemInBag then PutItemInBag(inv) end
+		if CursorHasItem() and PutItemInBag then PutItemInBag(19 + bag) end
+		if CursorHasItem() and PutItemInBag then PutItemInBag(bag) end
+	end
+	if OneBag_BagFilled(bag) and not CursorHasItem() then
+		if OneBag then OneBag._dropAt = GetTime and GetTime() or 0 end
+		OneBag_ClearHeld()
+		return
+	end
+	-- Same path as right-click, which already works on Emberveil.
+	-- Never UseContainerItem unless this looks like a bag (would drink potions).
+	if not (OneBag_CursorIsBag() or (OneCore and OneCore._holdingPlayerBag)) then
+		local srcBag, srcSlot = OneCore and OneCore._heldBag, OneCore and OneCore._heldSlot
+		local tex = srcBag and GetContainerItemInfo and GetContainerItemInfo(srcBag, srcSlot)
+		if type(tex) ~= "string" then
+			OneBag_ClearHeld()
+			return
+		end
+		local s = string.lower(tex)
+		if not (string.find(s, "bag") or string.find(s, "pouch") or string.find(s, "quiver") or string.find(s, "ammo")) then
+			OneBag_ClearHeld()
+			return
+		end
+	end
+	local was = {}
+	local i = 1
+	while i <= 4 do
+		was[i] = OneBag_BagFilled(i)
+		i = i + 1
+	end
+	OneBag_UseHeldBag()
+	if OneBag then OneBag._dropAt = GetTime and GetTime() or 0 end
+	local f = OneBag._swapFrame
+	if not f then
+		f = CreateFrame("Frame")
+		OneBag._swapFrame = f
+	end
+	f.t = 0
+	f.target = bag
+	f.was = was
+	f:SetScript("OnUpdate", function()
+		this.t = (this.t or 0) + (arg1 or 0.05)
+		if this.t < 0.2 then return end
+		this:SetScript("OnUpdate", nil)
+		local target = this.target
+		if not OneBag_BagFilled(target) then
+			local j = 1
+			while j <= 4 do
+				if (not this.was[j]) and OneBag_BagFilled(j) and j ~= target then
+					local a = OneBag_BagInv(j)
+					local b = OneBag_BagInv(target)
+					if a and b and PickupInventoryItem then
+						PickupInventoryItem(a)
+						PickupInventoryItem(b)
+						if CursorHasItem() then PickupInventoryItem(a) end
+					end
+					break
+				end
+				j = j + 1
+			end
+		end
+		OneBag_ClearHeld()
+	end)
+end
+
+function OneBag_CountBagItems(bag)
+	local n = GetContainerNumSlots and GetContainerNumSlots(bag) or 0
+	local c = 0
+	local s = 1
+	while s <= n do
+		local link = GetContainerItemLink and GetContainerItemLink(bag, s)
+		if link and link ~= "" then c = c + 1 end
+		s = s + 1
+	end
+	return c, n
+end
+
+function OneBag_SlotLooksEmpty(bag, slot)
+	-- Emberveil paints empty extra-bag squares with a dummy texture.
+	-- A slot is empty when it has no item link.
+	local link = GetContainerItemLink and GetContainerItemLink(bag, slot)
+	if type(link) == "string" and link ~= "" then return false end
+	return true
+end
+
+function OneBag_SrcStillEquipped(src)
+	if not src then return false end
+	local n = GetContainerNumSlots and GetContainerNumSlots(src) or 0
+	return n > 0
+end
+
+function OneBag_FindEmptySlotIn(bag, skipSlot)
+	local n = GetContainerNumSlots and GetContainerNumSlots(bag) or 0
+	local s = 1
+	while s <= n do
+		if s ~= skipSlot and OneBag_SlotLooksEmpty(bag, s) then return s end
+		s = s + 1
+	end
+	return nil
+end
+
+function OneBag_FindOccupiedSlotIn(bag)
+	local n = GetContainerNumSlots and GetContainerNumSlots(bag) or 0
+	local s = 1
+	while s <= n do
+		if not OneBag_SlotLooksEmpty(bag, s) then return s end
+		s = s + 1
+	end
+	return nil
+end
+
+function OneBag_ItemSlotUnderCursor()
+	if not (OneBag and OneBag.frame and OneBag.frame.bags and MouseIsOver) then return end
+	local bag = 0
+	while bag <= 4 do
+		local bf = OneBag.frame.bags[bag]
+		if bf then
+			local n = bf.size or (GetContainerNumSlots and GetContainerNumSlots(bag)) or 0
+			local s = 1
+			while s <= n do
+				local btn = bf[s]
+				if btn and btn.IsVisible and btn:IsVisible() and MouseIsOver(btn) then
+					return bag, s
+				end
+				s = s + 1
+			end
+		end
+		bag = bag + 1
+	end
+end
+
+function OneBag_RepickSrcBag(src)
+	if not src then return end
+	local inv = OneBag_BagInv(src)
+	if not inv then return end
+	if PickupBagFromSlot then PickupBagFromSlot(inv) end
+	if not CursorHasItem() and PickupInventoryItem then PickupInventoryItem(inv) end
+end
+
+-- Emberveil takes bags in the backpack. Extra bags often reject a bag still
+-- on the equipment cursor. Park in backpack, then move into an extra bag
+-- as a normal item if that's where the user dropped.
+function OneBag_PlaceHeldBagInInventory()
+	if not CursorHasItem() then return false end
+	local src = OneCore and OneCore._holdingPlayerBagBag
+	local preferBag, preferSlot = OneCore and OneCore._dropBag, OneCore and OneCore._dropSlot
+	if not preferBag then
+		preferBag, preferSlot = OneBag_ItemSlotUnderCursor()
+	end
+	if OneCore then OneCore._dropBag, OneCore._dropSlot = nil, nil end
+	if preferBag and src and preferBag == src then
+		preferBag, preferSlot = nil, nil
+	end
+
+	local function landed()
+		if CursorHasItem() then return false end
+		if OneBag_SrcStillEquipped(src) then
+			OneBag_RepickSrcBag(src)
+			return false
+		end
+		return true
+	end
+
+	local function trySlot(bag, slot)
+		if bag == nil or slot == nil then return false end
+		if src and bag == src then return false end
+		if PickupContainerItem then PickupContainerItem(bag, slot) end
+		return landed()
+	end
+
+	local function moveBagFromBackpackTo(destBag, destSlot, fromSlot)
+		if not (destBag and destBag >= 1 and destBag <= 4) then return end
+		if PickupContainerItem then PickupContainerItem(0, fromSlot) end
+		local dest = destSlot
+		if (not dest) or (not OneBag_SlotLooksEmpty(destBag, dest)) then
+			dest = OneBag_FindEmptySlotIn(destBag)
+		end
+		if dest and PickupContainerItem then PickupContainerItem(destBag, dest) end
+		if CursorHasItem() and PickupContainerItem then PickupContainerItem(0, fromSlot) end
+	end
+
+	-- Drop on the square they actually aimed at first — extra bags included.
+	if preferBag and preferSlot then
+		if trySlot(preferBag, preferSlot) then OneBag_ClearHeld() return true end
+		if preferBag >= 1 and preferBag <= 4 then
+			local sl = OneBag_FindEmptySlotIn(preferBag, preferSlot)
+			if sl and trySlot(preferBag, sl) then OneBag_ClearHeld() return true end
+			local emptyBp = OneBag_FindEmptySlotIn(0)
+			if emptyBp and trySlot(0, emptyBp) then
+				moveBagFromBackpackTo(preferBag, preferSlot, emptyBp)
+				OneBag_ClearHeld()
+				return true
+			end
+			if PutItemInBackpack and src ~= 0 then
+				PutItemInBackpack()
+				if landed() then
+					local parked = OneBag_FindOccupiedSlotIn(0)
+					if parked then moveBagFromBackpackTo(preferBag, preferSlot, parked) end
+					OneBag_ClearHeld()
+					return true
+				end
+			end
+		end
+	end
+
+	local emptyBp = OneBag_FindEmptySlotIn(0)
+	if emptyBp and trySlot(0, emptyBp) then OneBag_ClearHeld() return true end
+	if PutItemInBackpack and src ~= 0 then
+		PutItemInBackpack()
+		if landed() then OneBag_ClearHeld() return true end
+	end
+
+	local swapSlot = OneBag_FindOccupiedSlotIn(0)
+	if swapSlot and CursorHasItem() then
+		if PickupContainerItem then PickupContainerItem(0, swapSlot) end
+		if CursorHasItem() then
+			local parkBag, parkSlot = preferBag, preferSlot
+			if not parkBag or parkBag == 0 or (src and parkBag == src) or not OneBag_SlotLooksEmpty(parkBag, parkSlot) then
+				parkBag, parkSlot = nil, nil
+				local i = 1
+				while i <= 4 do
+					if not src or i ~= src then
+						local sl = OneBag_FindEmptySlotIn(i)
+						if sl then parkBag, parkSlot = i, sl break end
+					end
+					i = i + 1
+				end
+			end
+			if parkBag and parkSlot and PickupContainerItem then
+				PickupContainerItem(parkBag, parkSlot)
+			end
+		end
+		if not CursorHasItem() and not OneBag_SrcStillEquipped(src) then
+			moveBagFromBackpackTo(preferBag, preferSlot, swapSlot)
+			OneBag_ClearHeld()
+			return true
+		end
+	end
+
+	if preferBag and preferBag >= 1 and preferSlot then
+		if trySlot(preferBag, preferSlot) then OneBag_ClearHeld() return true end
+	end
+	local i = 1
+	while i <= 4 do
+		if not src or i ~= src then
+			local sl = OneBag_FindEmptySlotIn(i)
+			if sl and trySlot(i, sl) then OneBag_ClearHeld() return true end
+		end
+		i = i + 1
+	end
+	return false
+end
+
+function OneBag_BagButtonFromFocus()
+	local f = GetMouseFocus and GetMouseFocus()
+	if f and f.GetID and f.GetName then
+		local n = f:GetName() or ""
+		if string.find(n, "OneBagBagBarBtn") then return f end
+	end
+	return nil
+end
+
+function OneBag_DropIfOverBagBar()
+	local src = OneCore and OneCore._holdingPlayerBagBag
+	local f = OneBag_BagButtonFromFocus()
+	if f then
+		local id = f:GetID()
+		if not src or id ~= src then
+			OneBag_DropOnBagButton(f)
+			return true
+		end
+	end
+	local i = 0
+	while i <= 4 do
+		if not src or i ~= src then
+			local b = getglobal("OneBagBagBarBtn"..i)
+			if b and MouseIsOver and MouseIsOver(b) then
+				OneBag_DropOnBagButton(b)
+				return true
+			end
+		end
+		i = i + 1
+	end
+	return false
+end
+
+function OneBag_SchedulePlaceInInventory()
+	if not OneBag then return end
+	local f = OneBag._placeFrame
+	if not f then
+		f = CreateFrame("Frame")
+		OneBag._placeFrame = f
+	end
+	f.t = 0
+	f:SetScript("OnUpdate", function()
+		this.t = (this.t or 0) + (arg1 or 0.03)
+		if this.t < 0.08 then return end
+		this:SetScript("OnUpdate", nil)
+		if not (OneCore and OneCore._holdingPlayerBag and CursorHasItem and CursorHasItem()) then
+			return
+		end
+		if not OneCore._dropBag then
+			local mb, ms = OneBag_ItemSlotUnderCursor()
+			if mb then OneCore._dropBag, OneCore._dropSlot = mb, ms end
+		end
+		if OneBag_DropIfOverBagBar and OneBag_DropIfOverBagBar() then return end
+		if OneBag_PlaceHeldBagInInventory then
+			OneBag_PlaceHeldBagInInventory()
+		end
+	end)
+end
+
+local function OneBag_PickupBagButton(btn)
+	local bag = btn and btn:GetID()
+	if not bag or bag == 0 then return end
+	if CursorHasItem() then
+		OneBag_DropOnBagButton(btn)
+		return
+	end
+	if OneCore and OneCore._holdingPlayerBag and OneCore._holdingPlayerBagBag == bag then
+		return
+	end
+	local inv = OneBag_BagInv(bag)
+	if not inv then return end
+	local items = 0
+	if OneBag_CountBagItems then
+		items = OneBag_CountBagItems(bag)
+	end
+	if OneCore then
+		OneCore._holdingPlayerBag = true
+		OneCore._holdingPlayerBagBag = bag
+		OneCore._holdingPlayerBagItems = items
+	end
+	if PickupBagFromSlot then PickupBagFromSlot(inv) end
+	if not CursorHasItem() and PickupInventoryItem then PickupInventoryItem(inv) end
+	if not CursorHasItem() and OneCore then
+		OneCore._holdingPlayerBag = nil
+		OneCore._holdingPlayerBagBag = nil
+	end
+end
+
+local function OneBag_ToggleBagShown(bag)
+	if not (OneBag and OneBag.db and OneBag.db.profile and OneBag.db.profile.show) then return end
+	if bag == nil then return end
+	local cur = OneBag.db.profile.show[bag]
+	if cur == nil then cur = true end
+	OneBag.db.profile.show[bag] = not cur
+	OneBag:OrganizeFrame(true)
+	if OneBag.UpdateBag then OneBag:UpdateBag(bag) end
+	if OneBag.RefreshAllBags then OneBag:RefreshAllBags() end
+end
+
+function OneBag_WireBagBarButton(b)
+	if not b then return end
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	b:RegisterForDrag("LeftButton")
+	b:SetScript("OnClick", nil)
+	b:SetScript("OnMouseDown", function()
+		this._sx, this._sy = GetCursorPosition()
+		this._dragging = nil
+		this._down = 1
+		local holding = CursorHasItem() or (OneCore and OneCore._heldBag ~= nil)
+		if holding then
+			this._placed = 1
+		else
+			this._placed = nil
+		end
+	end)
+	b:SetScript("OnDragStart", function()
+		if this._placed or this._dragging then return end
+		this._dragging = 1
+		OneBag_PickupBagButton(this)
+	end)
+	b:SetScript("OnDragStop", function()
+		if OneCore and OneCore._holdingPlayerBag then
+			if OneBag_DropIfOverBagBar and OneBag_DropIfOverBagBar() then return end
+			if OneBag_SchedulePlaceInInventory then OneBag_SchedulePlaceInInventory() end
+		end
+	end)
+	b:SetScript("OnMouseUp", function()
+		this._down = nil
+		if this._dragging or (OneCore and OneCore._holdingPlayerBag) then
+			this._dragging = nil
+			this._placed = nil
+			if OneBag_DropIfOverBagBar and OneBag_DropIfOverBagBar() then return end
+			if OneCore and OneCore._holdingPlayerBag then
+				if OneBag_SchedulePlaceInInventory then OneBag_SchedulePlaceInInventory() end
+			end
+			return
+		end
+		if this._placed or CursorHasItem() then
+			OneBag_DropOnBagButton(this)
+			this._placed = nil
+			return
+		end
+		OneBag_ToggleBagShown(this:GetID())
+	end)
+	b:SetScript("OnReceiveDrag", function()
+		OneBag_DropOnBagButton(this)
+	end)
+	b:SetScript("OnEnter", function()
+		local bag = this:GetID()
+		if OneBag and OneBag.HighlightBagSlots then
+			OneBag:HighlightBagSlots(bag)
+		end
+		GameTooltip:SetOwner(this, "ANCHOR_RIGHT")
+		if bag == 0 then
+			GameTooltip:SetText(BACKPACK_TOOLTIP or "Backpack")
+		else
+			local inv = OneBag_BagInv(bag)
+			if not inv or not GameTooltip:SetInventoryItem("player", inv) then
+				GameTooltip:SetText("Bag "..bag)
+			end
+		end
+		GameTooltip:AddLine("Click to show/hide this bag", 0.7, 0.7, 0.7)
+		if bag ~= 0 then
+			GameTooltip:AddLine("Drag a bag here to equip it", 0.7, 0.7, 0.7)
+			GameTooltip:AddLine("Drag this bag onto your bags to unequip", 0.7, 0.7, 0.7)
+		end
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function()
+		if OneBag and OneBag.UnhighlightBagSlots then
+			OneBag:UnhighlightBagSlots(this:GetID())
+		end
+		GameTooltip:Hide()
+	end)
+	b:SetScript("OnUpdate", function()
+		if this._down and not this._dragging and not this._placed then
+			local x, y = GetCursorPosition()
+			local dx = (x or 0) - (this._sx or 0)
+			local dy = (y or 0) - (this._sy or 0)
+			if (dx * dx + dy * dy) > 64 then
+				this._dragging = 1
+				OneBag_PickupBagButton(this)
+			end
+		end
+		local bag = this:GetID()
+		local tex
+		if bag == 0 then
+			tex = "Interface\\Buttons\\Button-Backpack-Up"
+		elseif ContainerIDToInventoryID then
+			tex = GetInventoryItemTexture("player", ContainerIDToInventoryID(bag))
+		end
+		if this.icon then
+			this.icon:SetTexture(tex or "Interface\\PaperDoll\\UI-PaperDoll-Slot-Bag")
+			local dim = 1
+			if OneBag and OneBag.db and OneBag.db.profile and OneBag.db.profile.show then
+				local shown = OneBag.db.profile.show[bag]
+				if shown == nil then shown = true end
+				if not shown then dim = 0.4 end
+			end
+			this.icon:SetVertexColor(dim, dim, dim)
+		end
+	end)
+end
+
 local function OneBag_AddKeyringButton(bagBar)
 	if not bagBar or getglobal("OneBagBagBarBtnKey") then return end
 	bagBar:SetWidth(240)
@@ -189,7 +766,7 @@ function OneBag:SetupFrames()
 
 		-- Title bar for dragging (item slots cover the main frame)
 		local titleBar = CreateFrame("Button", "OneBagFrameTitleBar", frame)
-		titleBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+		titleBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 58, 0)
 		titleBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -80, 0)
 		titleBar:SetHeight(28)
 		local function savePos()
@@ -228,14 +805,30 @@ function OneBag:SetupFrames()
 
 		frame:SetScript("OnShow", function()
 			if OneBag and OneBag.OnShow then OneBag:OnShow() end
+			if OneView and OneView.AttachViewButton then OneView:AttachViewButton() end
 		end)
 		frame:SetScript("OnHide", function()
 			if OneBag and OneBag.OnBaseHide then OneBag:OnBaseHide() end
 			if OneBag and OneBag.OnCustomHide then OneBag:OnCustomHide() end
 		end)
 
+		local viewBtn = CreateFrame("Button", "OneBagFrameViewButton", frame, "UIPanelButtonTemplate")
+		viewBtn:SetWidth(44)
+		viewBtn:SetHeight(18)
+		viewBtn:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -5)
+		viewBtn:SetText("View")
+		viewBtn:RegisterForClicks("LeftButtonUp")
+		viewBtn:SetFrameLevel((frame:GetFrameLevel() or 1) + 12)
+		viewBtn:SetScript("OnClick", function()
+			if OneView and OneView.ToggleFrame then
+				OneView:ToggleFrame()
+			else
+				DEFAULT_CHAT_FRAME:AddMessage("|cffff6666Enable the OneView addon.|r")
+			end
+		end)
+
 		local title = frame:CreateFontString("OneBagFrameName", "OVERLAY", "GameFontNormal")
-		title:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -8)
+		title:SetPoint("LEFT", viewBtn, "RIGHT", 6, 0)
 		title:SetText((UnitName("player") or "Player") .. (L and L"'s Bags" or "'s Bags"))
 
 		local close = CreateFrame("Button", "OneBagFrameCloseButton", frame, "UIPanelCloseButton")
@@ -248,10 +841,11 @@ function OneBag:SetupFrames()
 		menuBtn:SetPoint("RIGHT", close, "LEFT", 0, 0)
 		menuBtn:SetText(ONEBAG_LOCALE_MENU or "Menu")
 		menuBtn:SetScript("OnClick", function()
-			-- Prefer slash options; Dewdrop is unreliable on Emberveil
 			DEFAULT_CHAT_FRAME:AddMessage("|cff00ff00OneBag:|r Type |cffffff00/ob|r for options (colors, frame, show, profile, etc.)")
 			if OneBag.OpenMenu then OneBag:OpenMenu() end
 		end)
+
+		-- View button is next to the title (created above)
 
 		-- Money frame; UpdateMoney() places number+coin side by side each time
 		local moneyFrame = CreateFrame("Frame", "OneBagMoneyFrame", frame)
@@ -309,10 +903,25 @@ function OneBag:SetupFrames()
 			hl:SetBlendMode("ADD")
 			hl:SetAllPoints(b)
 			b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			b:RegisterForDrag("LeftButton")
+			local function dropOnBag()
+				local bag = this:GetID()
+				if not CursorHasItem() then return end
+				if bag == 0 then
+					if PutItemInBackpack then PutItemInBackpack() end
+				else
+					local inv = ContainerIDToInventoryID and ContainerIDToInventoryID(bag)
+					if inv and PutItemInBag then
+						PutItemInBag(inv)
+					elseif PutItemInBag then
+						PutItemInBag(bag + 19)
+					end
+				end
+			end
 			b:SetScript("OnClick", function()
 				local bag = this:GetID()
 				if CursorHasItem() then
-					if bag == 0 then PutItemInBackpack() else PutItemInBag(bag) end
+					dropOnBag()
 					return
 				end
 				if OneBag.db and OneBag.db.profile and OneBag.db.profile.show then
@@ -321,6 +930,15 @@ function OneBag:SetupFrames()
 					OneBag.db.profile.show[bag] = not cur
 					OneBag:OrganizeFrame(true)
 					for k = 0, 4 do OneBag:UpdateBag(k) end
+				end
+			end)
+			b:SetScript("OnReceiveDrag", dropOnBag)
+			b:SetScript("OnDragStart", function()
+				local bag = this:GetID()
+				if bag == 0 then return end
+				local inv = ContainerIDToInventoryID and ContainerIDToInventoryID(bag)
+				if inv and PickupBagFromSlot then
+					PickupBagFromSlot(inv)
 				end
 			end)
 			b:SetScript("OnEnter", function()
@@ -371,7 +989,13 @@ function OneBag:SetupFrames()
 	end
 
 	if getglobal("OneBagFrameName") then
-		getglobal("OneBagFrameName"):SetText((UnitName("player") or "Player") .. (L and L"'s Bags" or "'s Bags"))
+		local title = getglobal("OneBagFrameName")
+		title:SetText((UnitName("player") or "Player") .. (L and L"'s Bags" or "'s Bags"))
+		local viewBtn = getglobal("OneBagFrameViewButton")
+		if viewBtn then
+			title:ClearAllPoints()
+			title:SetPoint("LEFT", viewBtn, "RIGHT", 8, 0)
+		end
 	end
 
 	self.frame = frame
@@ -384,7 +1008,7 @@ function OneBag:SetupFrames()
 	local titleBar = getglobal("OneBagFrameTitleBar")
 	if not titleBar then
 		titleBar = CreateFrame("Button", "OneBagFrameTitleBar", frame)
-		titleBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+		titleBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 58, 0)
 		titleBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -80, 0)
 		titleBar:SetHeight(32)
 	end
@@ -508,6 +1132,10 @@ function OneBag:SetupFrames()
 	end
 	frame.bagBar:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
 	frame.bagBar:Show()
+	for i = 0, 4 do
+		local bb = getglobal("OneBagBagBarBtn"..i)
+		if bb then OneBag_WireBagBarButton(bb) end
+	end
 	-- Old XML side bag strip (OBBagFram) — hide permanently; we use bottom bagBar instead
 	self.frame.bagFrame = getglobal("OBBagFram")
 	if self.frame.bagFrame then
