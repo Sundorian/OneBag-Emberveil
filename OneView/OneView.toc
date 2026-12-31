@@ -1,0 +1,12 @@
+## Interface: 11200
+## Title: OneView |cff7fff7f -Ace2-|r |cff00ff00Emberveil|r
+## Notes: View this realm's characters' bags, bank, money, and equipment. Fixed for Emberveil by Fastshot.
+## Version: 1.0.emberveil-116
+## Author: Kaelten (original); Fastshot (Emberveil); Grok / xAI (port)
+## Dependencies: OneBag
+## SavedVariables: OneViewDB, OneViewStorageDB
+## OptionalDeps: OneBank
+
+locals.lua
+OneStorage.lua
+OneView.lua
